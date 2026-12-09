@@ -13,7 +13,7 @@
   "revisiones_por_pasada": 8,
   "liquidez_min_14d": 0.5,
   "liquidez_muestras_min": 8,
-  "tiendas": {"activo": true, "margen_minimo": 60, "coste_fijo": 5, "max_precio": 1500},
+  "tiendas": {"activo": true, "margen_minimo": 100, "coste_fijo": 5, "max_precio": 1500},
   "margen_minimo": {
     "iphone": 150,
     "dron": 150,
