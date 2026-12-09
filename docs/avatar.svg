@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <radialGradient id="fondo" cx="50%" cy="45%" r="70%">
+      <stop offset="0" stop-color="#1fd1b9"/>
+      <stop offset="1" stop-color="#0a8f7e"/>
+    </radialGradient>
+    <linearGradient id="barrido" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="640" fill="url(#fondo)"/>
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="10">
+    <circle cx="320" cy="320" r="230"/>
+    <circle cx="320" cy="320" r="160"/>
+    <circle cx="320" cy="320" r="90"/>
+  </g>
+  <path d="M320 320 L320 90 A230 230 0 0 1 519 205 Z" fill="url(#barrido)"/>
+  <line x1="320" y1="320" x2="519" y2="205" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="320" cy="320" r="16" fill="#ffffff"/>
+  <!-- etiqueta de precio en el punto detectado -->
+  <g transform="translate(340 340) rotate(-20) scale(0.9)">
+    <path d="M0 40 L50 0 H190 A22 22 0 0 1 212 22 V98 A22 22 0 0 1 190 120 H50 L0 80 Z" fill="#ffffff"/>
+    <circle cx="44" cy="60" r="12" fill="#0a8f7e"/>
+    <text x="132" y="86" font-family="Helvetica, Arial, sans-serif" font-weight="800" font-size="72" fill="#0a8f7e" text-anchor="middle">€</text>
+  </g>
+  <circle cx="455" cy="225" r="20" fill="#ffd23f"/>
+  <circle cx="455" cy="225" r="34" fill="none" stroke="#ffd23f" stroke-width="6" stroke-opacity="0.6"/>
+</svg>

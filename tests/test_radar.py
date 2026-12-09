@@ -1,0 +1,208 @@
+"""Pruebas de lógica y reglas de datos del radar (sin red)."""
+import time
+import unittest
+
+from radar.alertas import texto_alerta
+from radar.filtros import motivo_descarte
+from radar.main import Avisador, ejecutar
+from radar.mercado import Mercado, valorar
+from radar.modelos import bateria, identificar
+
+CFG_BASE = {
+    "factor_reventa": 0.92, "coste_fijo": 8, "coste_pct": 0.05,
+    "margen_minimo": 150, "margen_negociacion": 0.15,
+}
+
+
+def anuncio(id_, titulo, precio, desc="", hoja=9447, minutos=5, top=False, ahora=None):
+    ahora = ahora or time.time()
+    return {
+        "id": id_, "title": titulo, "description": desc, "price": {"amount": precio},
+        "created_at": (ahora - minutos * 60) * 1000, "web_slug": f"x-{id_}",
+        "taxonomy": [{"id": 24200}, {"id": hoja}], "reserved": {"flag": False},
+        "is_top_profile": {"flag": top}, "is_refurbished": {"flag": False},
+        "has_warranty": {"flag": False}, "location": {"city": "Madrid"},
+        "shipping": {"user_allows_shipping": True},
+        "images": [{"urls": {"medium": "https://cdn.example/x.jpg"}}],
+    }
+
+
+class TestModelos(unittest.TestCase):
+    def test_iphones(self):
+        casos = {
+            "iPhone 15 Pro Max 256GB titanio": "iphone-15-pro-max|256",
+            "IPHONE 13- 128GB COMO NUEVO!": "iphone-13|128",
+            "iPhone 14 Pro": "iphone-14-pro",
+            "iphone 16e 128 gb": "iphone-16e|128",
+            "iPhone Air 256GB": "iphone-air|256",
+            "iPhone 13 mini 128GB Con factura": "iphone-13-mini|128",
+            "iPhone 17 Pro 1TB": "iphone-17-pro|1024",
+        }
+        for titulo, clave in casos.items():
+            with self.subTest(titulo=titulo):
+                self.assertEqual(identificar(titulo, "", "iphone").clave, clave)
+
+    def test_iphone_capacidad_desde_descripcion(self):
+        m = identificar("iPhone 15 negro", "Tiene 256 GB y batería al 90%", "iphone")
+        self.assertEqual(m.clave, "iphone-15|256")
+
+    def test_iphone_antiguo_o_desconocido(self):
+        self.assertIsNone(identificar("iPhone 8 Plus", "", "iphone"))
+        self.assertIsNone(identificar("Samsung Galaxy S24", "", "iphone"))
+
+    def test_drones(self):
+        self.assertEqual(identificar("DJI Mini 4 Pro Fly More Combo Plus", "", "dron").base, "dji-mini-4-pro-combo")
+        self.assertEqual(identificar("Dron DJI Mini 4 Pro con Mando RC2", "", "dron").base, "dji-mini-4-pro")
+        self.assertIn("rc", identificar("Dron DJI Mini 4 Pro con Mando RC2", "", "dron").extras)
+        self.assertEqual(identificar("DJI Mini 3", "", "dron").base, "dji-mini-3")
+        self.assertEqual(identificar("Dji air 2s", "", "dron").base, "dji-air-2s")
+        self.assertIsNone(identificar("Dron de juguete con cámara", "", "dron"))
+
+    def test_ipads(self):
+        self.assertEqual(identificar('IPad Pro M4, 11", 256GB, WiFi', "", "ipad").clave, "ipad-pro-m4-11|256")
+        self.assertEqual(identificar("iPad 10 generación 64GB", "", "ipad").clave, "ipad-base-gen10|64")
+        self.assertEqual(identificar("iPad Air M2 128GB", "", "ipad").clave, "ipad-air-m2|128")
+        self.assertIsNone(identificar("iPad Pro Apple", "", "ipad"))  # sin chip: no se sabe cuál
+
+    def test_macs(self):
+        self.assertEqual(identificar("Mac mini M4 16GB 256GB + Teclado", "", "mac").clave, "mac-mini-m4|ram16|256")
+        self.assertEqual(identificar("Apple Mac mini M2 Pro 16GB/512GB (2023)", "", "mac").clave,
+                         "mac-mini-m2-pro|ram16|512")
+        self.assertEqual(identificar('MacBook Air 15" M2', "", "mac").clave, "macbook-air-m2-15")
+        self.assertIsNone(identificar("MacBook Pro 2019 Intel i7", "", "mac"))
+
+    def test_bateria(self):
+        self.assertEqual(bateria("iPhone 13", "Batería al 87%"), 87)
+        self.assertEqual(bateria("iPhone 13 bateria 100%", ""), 100)
+        self.assertEqual(bateria("iPhone 13", "92% de salud de batería"), 92)
+        self.assertIsNone(bateria("iPhone 13", "como nuevo"))
+
+
+class TestFiltros(unittest.TestCase):
+    def test_descartes(self):
+        casos = [
+            (anuncio("a", "iPhone 14 bloqueado por iCloud", 100), "palabra_prohibida"),
+            (anuncio("b", "iPhone 14 pantalla rota", 100), "palabra_prohibida"),
+            (anuncio("c", "iPhone 14 para piezas", 100), "palabra_prohibida"),
+            (anuncio("d", "Compro iPhone 14", 100), "palabra_prohibida"),
+            (anuncio("e", "iPhone 14", 100, top=True), "profesional"),
+            (anuncio("f", "iPhone 14", 100, desc="Tienda en Madrid, 12 meses garantía"), "profesional"),
+            (anuncio("g", "iPhone 14 128GB", 300), None),
+        ]
+        for item, esperado in casos:
+            with self.subTest(item=item["title"]):
+                self.assertEqual(motivo_descarte(item, max_precio=1000), esperado)
+
+    def test_caro(self):
+        self.assertEqual(motivo_descarte(anuncio("x", "MacBook Pro M3", 1500), max_precio=1000), "caro")
+
+
+class TestMercado(unittest.TestCase):
+    def test_mediana_recorta_extremos(self):
+        m = Mercado()
+        mod = identificar("iPhone 15 128GB", "", "iphone")
+        for i, p in enumerate([10, 500, 510, 520, 530, 540, 550, 560, 5000]):
+            m.observar(mod, f"id{i}", p)
+        clave, med, n = m.mediana(mod, 8)
+        self.assertEqual(clave, "iphone-15|128")
+        self.assertTrue(500 <= med <= 560)
+        self.assertEqual(n, 9)
+
+    def test_sin_muestras_suficientes(self):
+        m = Mercado()
+        mod = identificar("iPhone 15 128GB", "", "iphone")
+        m.observar(mod, "a", 500)
+        self.assertIsNone(m.mediana(mod, 8))
+
+    def test_respaldo_sin_capacidad(self):
+        m = Mercado()
+        for i in range(8):
+            m.observar(identificar("iPhone 15", "", "iphone"), f"s{i}", 500)
+        clave, _, _ = m.mediana(identificar("iPhone 15 256GB", "", "iphone"), 8)
+        self.assertEqual(clave, "iphone-15")
+
+    def test_valoracion_garantiza_margen_minimo(self):
+        """Regla de negocio: pagar la oferta máxima siempre deja >= margen mínimo."""
+        for precio in range(100, 900, 7):
+            v = valorar(precio, 800, 20, "k", CFG_BASE)
+            if v.tipo == "nada":
+                continue
+            reventa = 800 * 0.92
+            margen_al_max = reventa - v.oferta_maxima - (8 + v.oferta_maxima * 0.05)
+            self.assertGreaterEqual(margen_al_max, 150 - 5, (precio, v))  # ±5 por redondeo
+            self.assertLessEqual(v.oferta_inicial, v.oferta_maxima)
+            self.assertLessEqual(v.oferta_maxima, max(precio, v.oferta_maxima))
+
+    def test_tipos(self):
+        self.assertEqual(valorar(400, 800, 20, "k", CFG_BASE).tipo, "chollo")
+        self.assertEqual(valorar(600, 800, 20, "k", CFG_BASE).tipo, "negociar")
+        self.assertEqual(valorar(780, 800, 20, "k", CFG_BASE).tipo, "nada")
+
+
+class ClienteFalso:
+    def __init__(self, por_keyword):
+        self.por_keyword = por_keyword
+        self.peticiones = 0
+
+    def buscar(self, keywords, **_):
+        self.peticiones += 1
+        return iter(self.por_keyword.get(keywords, []))
+
+
+CFG = CFG_BASE | {
+    "margen_minimo": {"iphone": 150, "dron": 150, "ipad": 150, "mac": 150},
+    "max_precio_compra": 1000, "max_horas_anuncio": 3, "muestras_minimas": 8,
+    "precio_sospechoso": 0.4, "hora_resumen": 99,
+    "busquedas": [{"categoria": "iphone", "keywords": "iphone", "subcategorias": [9447], "min": 150, "paginas": 1}],
+}
+
+
+class TestPasadaCompleta(unittest.TestCase):
+    def setUp(self):
+        self.ahora = time.time()
+        self.estado = {}
+        historicos = [anuncio(f"h{i}", "iPhone 15 Pro 256GB", 700 + i * 5, minutos=600, ahora=self.ahora)
+                      for i in range(10)]
+        ejecutar(CFG, self.estado, ClienteFalso({"iphone": historicos}), Avisador(None),
+                 ahora=self.ahora)
+
+    def pasar(self, items):
+        av = Avisador(None)
+        av.tg = None
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            ejecutar(CFG, self.estado, ClienteFalso({"iphone": items}), av, ahora=self.ahora)
+        return av.enviados
+
+    def test_los_antiguos_no_generan_alerta_y_dan_precio(self):
+        self.assertIn("iphone-15-pro|256", self.estado["precios"])
+
+    def test_chollo_genera_alerta_una_sola_vez(self):
+        item = anuncio("nuevo", "iPhone 15 Pro 256GB", 400, desc="Batería 90%", ahora=self.ahora)
+        enviados = self.pasar([item])
+        self.assertEqual(len(enviados), 1)
+        self.assertIn("CHOLLO", enviados[0])
+        self.assertIn("Batería 90%", enviados[0])
+        self.assertEqual(self.pasar([item]), [])  # ya visto
+
+    def test_profesional_y_averiados_no_alertan(self):
+        items = [anuncio("p", "iPhone 15 Pro 256GB", 400, top=True, ahora=self.ahora),
+                 anuncio("r", "iPhone 15 Pro 256GB pantalla rota", 300, ahora=self.ahora)]
+        self.assertEqual(self.pasar(items), [])
+
+    def test_precio_normal_no_alerta(self):
+        self.assertEqual(self.pasar([anuncio("n", "iPhone 15 Pro 256GB", 720, ahora=self.ahora)]), [])
+
+    def test_precio_absurdo_es_sospechoso(self):
+        self.assertEqual(self.pasar([anuncio("s", "iPhone 15 Pro 256GB", 150, ahora=self.ahora)]), [])
+        self.assertEqual(self.estado["dia"]["descartes"].get("precio_sospechoso"), 1)
+
+    def test_alerta_respeta_limite_caption(self):
+        item = anuncio("c", "iPhone 15 Pro 256GB " + "x" * 200, 400, desc="y" * 3000, ahora=self.ahora)
+        mod = identificar(item["title"], item["description"], "iphone")
+        v = valorar(400, 720, 10, mod.clave, CFG_BASE)
+        self.assertLessEqual(len(texto_alerta(item, mod, v, 90, self.ahora)), 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,55 @@
+name: Radar Wallapop (cada 15 min)
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # minutos "raros" para no caer en la hora punta de GitHub
+  workflow_dispatch:
+    inputs:
+      arranque:
+        description: "Solo aprender precios (sin alertas)"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: radar-wallapop
+  cancel-in-progress: false
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperar estado (precios y anuncios vistos)
+        uses: actions/cache/restore@v4
+        with:
+          path: estado
+          key: estado-${{ github.run_id }}
+          restore-keys: estado-
+      - name: Pasada del radar
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -m radar.main ${{ inputs.arranque && '--arranque' || '' }}
+      - name: Guardar estado
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: estado
+          key: estado-${{ github.run_id }}
+      - name: Borrar estados antiguos (deja los 3 últimos)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key estado- --sort created_at --order desc --limit 100 --json id --jq '.[3:][].id' \
+            | xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY" || true
+      - name: Mantener vivo el cron (GitHub lo apaga tras 60 días sin commits)
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d)" = "01" ] && [ "$(date -u +%H)" = "04" ] && [ "$(date -u +%M)" -lt 15 ]; then
+            git config user.name "radar-bot"
+            git config user.email "radar-bot@users.noreply.github.com"
+            date -u +%F > .ultimo-latido
+            git add .ultimo-latido && git commit -qm "latido mensual" && git push -q
+          fi

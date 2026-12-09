@@ -1,0 +1,214 @@
+"""Una pasada del radar: busca, filtra, valora y avisa por Telegram.
+
+Uso:
+  python -m radar.main              # pasada normal (lo que ejecuta GitHub Actions)
+  python -m radar.main --arranque   # solo aprende precios de mercado, sin alertas
+  python -m radar.main --simular    # imprime las alertas en vez de mandarlas
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from .alertas import foto, texto_alerta, texto_resumen, url_anuncio
+from .filtros import motivo_descarte
+from .mercado import Mercado, valorar
+from .modelos import bateria, identificar
+from .telegram import Telegram
+from .wallapop import Bloqueado, Cliente
+
+RAIZ = Path(__file__).resolve().parent.parent
+MADRID = ZoneInfo("Europe/Madrid")
+
+
+def cargar_estado(ruta: Path) -> dict:
+    if ruta.exists():
+        return json.loads(ruta.read_text())
+    return {}
+
+
+def guardar_estado(ruta: Path, estado: dict) -> None:
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_suffix(".tmp")
+    tmp.write_text(json.dumps(estado, separators=(",", ":")))
+    tmp.replace(ruta)
+
+
+def ajuste_bateria(categoria: str, bat: int | None) -> float:
+    """Valor que se resta si habrá que cambiar la batería para revender."""
+    if bat is None or categoria not in ("iphone", "ipad", "mac"):
+        return 0.0
+    if bat < 80:
+        return -90.0
+    if bat < 85:
+        return -40.0
+    return 0.0
+
+
+class Avisador:
+    """Envía por Telegram o, sin credenciales / en simulación, imprime."""
+
+    def __init__(self, tg: Telegram | None):
+        self.tg = tg
+        self.enviados: list[str] = []
+
+    def alerta(self, texto: str, foto_url: str | None, url: str) -> None:
+        self.enviados.append(texto)
+        if self.tg:
+            self.tg.alerta(texto, foto_url, url)
+        else:
+            print("\n" + "=" * 60 + "\n" + texto + "\n" + url)
+
+    def mensaje(self, texto: str) -> None:
+        self.enviados.append(texto)
+        if self.tg:
+            self.tg.mensaje(texto)
+        else:
+            print("\n[MENSAJE] " + texto)
+
+
+def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: float | None = None,
+             arranque: bool = False) -> dict:
+    ahora = ahora or time.time()
+    mercado = Mercado(estado.setdefault("precios", {}))
+    vistos: dict[str, float] = estado.setdefault("vistos", {})
+    hoy = dt.datetime.fromtimestamp(ahora, MADRID).date().isoformat()
+    dia = estado.get("dia") or {}
+    if dia.get("fecha") != hoy:
+        dia = {"fecha": hoy, "revisados": 0, "alertas": 0, "descartes": {}, "cerca": [],
+               "resumen_enviado": False}
+    estado["dia"] = dia
+    limite_nuevo = ahora - cfg["max_horas_anuncio"] * 3600
+    en_esta_pasada: set[str] = set()
+
+    def descarte(motivo: str) -> None:
+        dia["descartes"][motivo] = dia["descartes"].get(motivo, 0) + 1
+
+    tareas = []
+    for b in cfg["busquedas"]:
+        if arranque:
+            subcat = [x for bb in cfg["busquedas"] if bb["categoria"] == b["categoria"] for x in bb["subcategorias"]]
+            if b is next(bb for bb in cfg["busquedas"] if bb["categoria"] == b["categoria"]):
+                tareas += [(b | {"keywords": kw, "subcategorias": subcat}, 3)
+                           for kw in cfg.get("arranque", {}).get(b["categoria"], [])]
+        else:
+            tareas.append((b, b["paginas"]))
+
+    for b, paginas in tareas:
+        items = cliente.buscar(
+            b["keywords"], min_precio=b["min"], max_precio=2500, paginas=paginas,
+            hasta_ts=None if arranque else limite_nuevo,
+        )
+        for item in items:
+            iid = item["id"]
+            if iid in en_esta_pasada:
+                continue
+            en_esta_pasada.add(iid)
+            hoja = (item.get("taxonomy") or [{}])[-1].get("id")
+            if hoja not in b["subcategorias"]:
+                continue
+            modelo = identificar(item.get("title", ""), item.get("description", ""), b["categoria"])
+            es_nuevo = (not arranque and iid not in vistos
+                        and item.get("created_at", 0) / 1000 >= limite_nuevo)
+            vistos[iid] = ahora
+            if es_nuevo and not arranque:
+                dia["revisados"] += 1
+            if modelo is None:
+                if es_nuevo:
+                    descarte("modelo_desconocido")
+                continue
+            motivo = motivo_descarte(item, max_precio=10**6)
+            if motivo:
+                if es_nuevo:
+                    descarte(motivo)
+                continue
+            precio = float(item["price"]["amount"])
+
+            if es_nuevo and not arranque:
+                if precio > cfg["max_precio_compra"]:
+                    descarte("caro")
+                else:
+                    _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte)
+            mercado.observar(modelo, iid, precio, ahora)
+
+    mercado.purgar(ahora)
+    estado["precios"] = mercado.datos
+    corte = ahora - 4 * 86400
+    estado["vistos"] = {k: v for k, v in vistos.items() if v >= corte}
+
+    hora = dt.datetime.fromtimestamp(ahora, MADRID).hour
+    if not arranque and hora >= cfg["hora_resumen"] and not dia.get("resumen_enviado"):
+        avisador.mensaje(texto_resumen(dia, sorted(dia["cerca"], key=lambda c: -c["margen"])))
+        dia["resumen_enviado"] = True
+    return estado
+
+
+def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte) -> None:
+    med = mercado.mediana(modelo, cfg["muestras_minimas"], excluir=item["id"])
+    if med is None:
+        descarte("sin_datos_mercado")
+        return
+    clave, mediana, muestras = med
+    if precio < mediana * cfg["precio_sospechoso"]:
+        descarte("precio_sospechoso")
+        return
+    bat = bateria(item.get("title", ""), item.get("description", ""))
+    cfg_cat = cfg | {"margen_minimo": cfg["margen_minimo"][modelo.categoria]}
+    v = valorar(precio, mediana, muestras, clave, cfg_cat, ajuste_bateria(modelo.categoria, bat))
+    if v.tipo == "nada":
+        descarte("sin_margen")
+        if v.margen > 0:
+            dia["cerca"].append({"nombre": modelo.nombre, "precio": precio, "margen": round(v.margen),
+                                 "url": url_anuncio(item)})
+            dia["cerca"] = sorted(dia["cerca"], key=lambda c: -c["margen"])[:5]
+        return
+    avisador.alerta(texto_alerta(item, modelo, v, bat, ahora), foto(item), url_anuncio(item))
+    dia["alertas"] += 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arranque", action="store_true")
+    ap.add_argument("--simular", action="store_true")
+    ap.add_argument("--estado", default=str(RAIZ / "estado" / "estado.json"))
+    args = ap.parse_args(argv)
+
+    cfg = json.loads((RAIZ / "config.json").read_text())
+    ruta = Path(args.estado)
+    estado = cargar_estado(ruta)
+    semilla = RAIZ / "semilla" / "precios.json"
+    if not estado.get("precios") and semilla.exists():
+        # Primera ejecución en remoto: parte de los precios aprendidos en local.
+        estado["precios"] = json.loads(semilla.read_text())
+        print(f"Precios iniciales cargados de la semilla: {len(estado['precios'])} modelos")
+    token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    tg = Telegram(token, chat) if token and chat and not args.simular else None
+    avisador = Avisador(tg)
+    cliente = Cliente(pausa=cfg["pausa_segundos"])
+    inicio = time.time()
+    try:
+        ejecutar(cfg, estado, cliente, avisador, arranque=args.arranque)
+    except Bloqueado as e:
+        print(f"Wallapop ha frenado las peticiones: {e}", file=sys.stderr)
+        ultimo = estado.get("ultimo_aviso_bloqueo", 0)
+        if time.time() - ultimo > 6 * 3600:
+            avisador.mensaje(f"⚠️ Wallapop ha frenado al radar ({e}). Paro esta pasada y lo vuelvo a "
+                             "intentar en la siguiente. Si se repite mucho, hay que espaciar las búsquedas.")
+            estado["ultimo_aviso_bloqueo"] = time.time()
+    finally:
+        guardar_estado(ruta, estado)
+    dia = estado.get("dia", {})
+    print(f"Pasada en {time.time() - inicio:.0f}s · {cliente.peticiones} peticiones · "
+          f"hoy: {dia.get('revisados', 0)} revisados, {dia.get('alertas', 0)} alertas · "
+          f"modelos con precio: {len(estado.get('precios', {}))}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

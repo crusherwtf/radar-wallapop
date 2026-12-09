@@ -1,0 +1,25 @@
+{
+  "proyecto": "radar-wallapop",
+  "que_es": "Bot que revisa Wallapop España cada 15 min y avisa por Telegram (@RadarChollosReventa_bot) de anuncios nuevos de particulares por debajo del precio de mercado, para comprar y revender con >=150 € de margen.",
+  "ejecucion": "GitHub Actions (.github/workflows/radar.yml), repo público para que los minutos sean gratis. Estado en la caché de Actions (no en el repo).",
+  "funciones": [
+    {"nombre": "Búsqueda en Wallapop", "donde": "radar/wallapop.py", "que_debe_pasar": "Pocas peticiones con pausa de 2,5 s; ante 401/403/429 o formato raro lanza Bloqueado y la pasada se detiene sin insistir."},
+    {"nombre": "Reconocer modelo", "donde": "radar/modelos.py::identificar", "que_debe_pasar": "Clave de modelo (iphone-15-pro|256, dji-mini-4-pro-combo, ipad-pro-m4-11|256, mac-mini-m4|ram16|256). Si no se identifica con seguridad devuelve None y no hay alerta.", "pruebas": "tests/test_radar.py::TestModelos"},
+    {"nombre": "Salud de batería", "donde": "radar/modelos.py::bateria", "que_debe_pasar": "Extrae el % si el anuncio lo dice; resta valor si <85 % (main.ajuste_bateria)."},
+    {"nombre": "Filtros de descarte", "donde": "radar/filtros.py", "que_debe_pasar": "Fuera profesionales, reservados, iCloud/bloqueados, rotos, piezas, réplicas, 'compro/busco', MDM.", "pruebas": "tests/test_radar.py::TestFiltros"},
+    {"nombre": "Precio de mercado", "donde": "radar/mercado.py::Mercado", "que_debe_pasar": "Mediana recortada (15 % por cada lado) de precios de particulares del mismo modelo, últimos 45 días; mínimo 8 muestras o no hay alerta. Respaldo a clave sin capacidad/RAM con aviso en la alerta."},
+    {"nombre": "Valoración y oferta", "donde": "radar/mercado.py::valorar", "que_debe_pasar": "Reventa = mediana x 0,92. Costes = 8 € + 5 %. Chollo si el precio ya deja el margen mínimo; 'negociar' si está hasta un 15 % por encima del precio objetivo. Pagar la oferta máxima SIEMPRE deja >= margen mínimo.", "pruebas": "test_valoracion_garantiza_margen_minimo"},
+    {"nombre": "Alerta de Telegram", "donde": "radar/alertas.py + radar/telegram.py", "que_debe_pasar": "Foto + texto <=1024 caracteres con precio, mercado, margen, oferta inicial y máxima, batería, ciudad, envío, mensaje para el vendedor y qué comprobar. Botón 'Abrir en Wallapop'."},
+    {"nombre": "Resumen diario", "donde": "radar/main.py::ejecutar", "que_debe_pasar": "A partir de las 21:00 (Madrid), un mensaje con revisados, alertas, descartes y los 3 que más se acercaron."},
+    {"nombre": "Aviso de bloqueo", "donde": "radar/main.py::main", "que_debe_pasar": "Si Wallapop frena, un aviso por Telegram como mucho cada 6 h."},
+    {"nombre": "Aprender precios (arranque)", "donde": "python -m radar.main --arranque", "que_debe_pasar": "Recorre búsquedas por modelo (config.json → arranque) sin mandar alertas. semilla/precios.json es el resultado local inicial."}
+  ],
+  "configuracion": {
+    "config.json": "Márgenes mínimos por categoría, precio máximo de compra (1000 €), antigüedad máxima del anuncio (3 h), costes, búsquedas y subcategorías de Wallapop (9447 smartphones, 10201 drones, 9374 tablets, 10310 portátiles, 10309 sobremesa).",
+    "secretos": "TELEGRAM_TOKEN y TELEGRAM_CHAT_ID en los secretos del repo; en local en .env (ignorado por git)."
+  },
+  "barreras": {
+    "pre-commit": ".githooks/pre-commit: compila y ejecuta las pruebas; bloquea el commit si fallan.",
+    "publicar": "scripts/publicar.sh: pruebas → push → lanza una pasada remota → comprueba que termina bien."
+  }
+}

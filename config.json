@@ -1,0 +1,32 @@
+{
+  "_nota": "Todos los importes en euros. Ver docs/mapa-funciones.json para qué hace cada valor.",
+  "max_precio_compra": 1000,
+  "max_horas_anuncio": 3,
+  "muestras_minimas": 8,
+  "factor_reventa": 0.92,
+  "coste_fijo": 8,
+  "coste_pct": 0.05,
+  "margen_negociacion": 0.15,
+  "precio_sospechoso": 0.4,
+  "pausa_segundos": 2.5,
+  "hora_resumen": 21,
+  "margen_minimo": {
+    "iphone": 150,
+    "dron": 150,
+    "ipad": 150,
+    "mac": 150
+  },
+  "arranque": {
+    "iphone": ["iphone 12", "iphone 13", "iphone 13 pro", "iphone 14", "iphone 14 pro", "iphone 15", "iphone 15 pro", "iphone 15 pro max", "iphone 16", "iphone 16 pro", "iphone 16 pro max", "iphone 17", "iphone 17 pro", "iphone air", "iphone 16e"],
+    "dron": ["dji mini 2", "dji mini 3", "dji mini 3 pro", "dji mini 4 pro", "dji mini 4k", "dji air 2s", "dji air 3", "dji avata", "dji neo", "dji flip", "dji mini 5 pro"],
+    "ipad": ["ipad 9 generacion", "ipad 10 generacion", "ipad air m1", "ipad air m2", "ipad pro m1", "ipad pro m2", "ipad pro m4", "ipad mini 6"],
+    "mac": ["macbook air m1", "macbook air m2", "macbook air m3", "macbook air m4", "macbook pro m1", "macbook pro m2", "macbook pro m3", "mac mini m1", "mac mini m2", "mac mini m4"]
+  },
+  "busquedas": [
+    {"categoria": "iphone", "keywords": "iphone", "subcategorias": [9447], "min": 150, "paginas": 3},
+    {"categoria": "dron", "keywords": "dji", "subcategorias": [10201], "min": 120, "paginas": 2},
+    {"categoria": "ipad", "keywords": "ipad", "subcategorias": [9374], "min": 120, "paginas": 2},
+    {"categoria": "mac", "keywords": "macbook", "subcategorias": [10310], "min": 200, "paginas": 2},
+    {"categoria": "mac", "keywords": "mac mini", "subcategorias": [10309], "min": 200, "paginas": 1}
+  ]
+}
