@@ -234,7 +234,9 @@ def main(argv: list[str] | None = None) -> int:
     dia = estado.get("dia", {})
     print(f"Pasada en {time.time() - inicio:.0f}s · {cliente.peticiones} peticiones · "
           f"hoy: {dia.get('revisados', 0)} revisados, {dia.get('alertas', 0)} alertas · "
-          f"modelos con precio: {len(estado.get('precios', {}))}")
+          f"modelos con precio: {len(estado.get('precios', {}))} · "
+          f"anuncios en seguimiento: {len(estado.get('liquidez', {}).get('seguimiento', {}))} · "
+          f"modelos con velocidad: {len(estado.get('liquidez', {}).get('cerrados', {}))}")
     return 0
 
 
