@@ -71,6 +71,24 @@ class TestModelos(unittest.TestCase):
         self.assertEqual(identificar('MacBook Air 15" M2', "", "mac").clave, "macbook-air-m2-15")
         self.assertIsNone(identificar("MacBook Pro 2019 Intel i7", "", "mac"))
 
+    def test_casos_de_la_evaluacion(self):
+        casos = [
+            ("MacBook Pro M5 1TB", "16 GB memoria unificada, pantalla de 14,2 pulgadas", "mac", "macbook-pro-m5-14|ram16|1024"),
+            ("MacBook Air M4 2025", "16GB 256GB SSD", "mac", "macbook-air-m4|ram16|256"),
+            ("MAC MINI M6 / 256GB SSD / 16GB RAM", "", "mac", "mac-mini-m6|ram16|256"),
+            ("iPhone 18 Pro 512GB", "", "iphone", "iphone-18-pro|512"),
+            ("iPhone 11 128GB", "", "iphone", "iphone-11|128"),
+            ("iPad Air 4 silver 64gb", "", "ipad", "ipad-air-gen4|64"),
+            ("iPad Air 5ª generación", "Chip M1, 64GB", "ipad", "ipad-air-m1|64"),
+            ("iPad Apple 6.ª Generación 128GB", "", "ipad", "ipad-base-gen6|128"),
+            ("iPad A16 11 128GB", "", "ipad", "ipad-base-a16|128"),
+            ("Dron DJI FPV Combo", "", "dron", "dji-fpv-combo"),
+        ]
+        for t, d, cat, clave in casos:
+            with self.subTest(t=t):
+                self.assertEqual(identificar(t, d, cat).clave, clave)
+        self.assertIsNone(identificar("iPad 10.9 64GB", "", "ipad"))  # 10.9 son pulgadas, no generación
+
     def test_bateria(self):
         self.assertEqual(bateria("iPhone 13", "Batería al 87%"), 87)
         self.assertEqual(bateria("iPhone 13 bateria 100%", ""), 100)
@@ -92,6 +110,29 @@ class TestFiltros(unittest.TestCase):
         for item, esperado in casos:
             with self.subTest(item=item["title"]):
                 self.assertEqual(motivo_descarte(item, max_precio=1000), esperado)
+
+    def test_falsos_positivos_de_la_evaluacion(self):
+        """Casos reales del 9-dic-2026 que se descartaban sin motivo."""
+        buenos = [
+            ("iPhone 16 Pro Max 256GB", "Todas sus piezas originales, impecable"),
+            ("iPhone 13 Negro", "Nunca fue a reparar, batería 88%"),
+            ("iPhone 14 Pro", "Incluye funda y protector de pantalla puesto"),
+            ("DJI Neo", "Con hélice de repuesto y protector de hélices"),
+            ("MacBook Air M1 13 8GB 256GB", "Sin iCloud ni Buscar mi Mac, listo para usar. Regalo carcasa"),
+            ("iPhone 15", "No está bloqueado, libre de fábrica"),
+        ]
+        for t, d in buenos:
+            with self.subTest(t=t):
+                self.assertIsNone(motivo_descarte(anuncio("x", t, 300, desc=d), max_precio=1000))
+        malos = [
+            ("iPhone 14 Pro Max Morado", "Se tiene que cambiar la pantalla para que vaya, no se enciende"),
+            ("Mando DJI y 2 baterías para Mini 3 Pro", ""),
+            ("Funda iPhone 15 Pro", ""),
+            ("iPhone 13", "Bloqueado por iCloud, para piezas"),
+        ]
+        for t, d in malos:
+            with self.subTest(t=t):
+                self.assertIsNotNone(motivo_descarte(anuncio("x", t, 300, desc=d), max_precio=1000))
 
     def test_caro(self):
         self.assertEqual(motivo_descarte(anuncio("x", "MacBook Pro M3", 1500), max_precio=1000), "caro")

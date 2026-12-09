@@ -6,19 +6,32 @@ import re
 from .modelos import normalizar
 
 # Palabras que indican averías, bloqueos, piezas, estafas o que no es el producto.
+# Ojo: deben ser frases concretas. "funda", "piezas originales", "sin iCloud" o
+# "nunca fue a reparar" aparecen en anuncios BUENOS (lo detectó la evaluación del 9-dic-2026).
 PALABRAS_PROHIBIDAS = [
-    r"icloud", r"bloquead", r"blacklist", r"lista negra", r"\bpiezas?\b", r"despiece",
-    r"\broto\b", r"\brota\b", r"rotura", r"no enciende", r"no funciona", r"averiad",
-    r"para reparar", r"reparar", r"sin face ?id", r"face ?id no", r"no tiene face ?id",
-    r"replica", r"\bclon\b", r"imitacion", r"\bfake\b", r"\bcopia\b",
-    r"solo caja", r"caja vacia", r"\bfunda\b", r"\bcarcasa\b", r"protector", r"cargador$",
+    r"(?<!sin )(?<!no esta )bloquead", r"bloqueo de activacion", r"icloud (?:activ|vinculad|puesto)",
+    r"(?<!sin )con (?:la )?cuenta (?:de )?(?:icloud|apple)", r"cuenta vinculada",
+    r"blacklist", r"lista negra",
+    r"(?:para|por|a|como|de) piezas", r"despiece",
+    r"\broto\b", r"\brota\b", r"rotura", r"(?<!se )no (?:se )?enciende", r"no funciona", r"averiad",
+    r"no carga\b", r"para reparar", r"necesita (?:reparacion|reparar|cambio)", r"hay que (?:reparar|cambiar)",
+    r"tiene que cambiar", r"cambiar la pantalla para",
+    r"sin face ?id", r"face ?id no", r"no tiene face ?id",
+    r"replica", r"\bclon\b", r"imitacion", r"\bfake\b",
+    r"solo caja", r"caja vacia",
     r"\bcompro\b", r"\bbusco\b", r"\bcambio por\b", r"\bse cambia\b", r"\balquil",
-    r"cuenta (?:de )?apple", r"cuenta vinculada", r"\bmdm\b", r"perfil de empresa",
-    r"pantalla (?:rota|rajada|con rayas|con manchas|con lineas)", r"\bmanchas en pantalla",
-    r"solo (?:el )?mando", r"solo (?:la )?bateria", r"solo dron", r"sin mando", r"\bhelices\b$",
+    r"\bmdm\b", r"perfil de empresa",
+    r"pantalla (?:rota|rajada|con rayas|con manchas|con lineas)", r"\bmanchas en (?:la )?pantalla",
+    r"solo (?:el )?mando", r"solo (?:la |las )?baterias?\b", r"sin mando",
     r"pantalla no original", r"bateria no original", r"pieza desconocida",
 ]
 _PROHIBIDAS = re.compile("|".join(PALABRAS_PROHIBIDAS))
+
+# Anuncios de accesorios: el título EMPIEZA por el accesorio.
+_ACCESORIO_TITULO = re.compile(
+    r"^\W*(?:solo |pack (?:de )?)?(?:funda|carcasa|protector|cargador|caja|mando|baterias?|helices|"
+    r"soporte|correa|cable|teclado|raton|lapiz|pencil|filtros?|bolsa|maleta|hub|accesorios?)\b"
+)
 
 # Señales de tienda/profesional aunque no tenga perfil "top".
 SENALES_TIENDA = re.compile(
@@ -38,6 +51,8 @@ def motivo_descarte(item: dict, *, max_precio: float) -> str | None:
         return "profesional"
     if item.get("is_refurbished", {}).get("flag") or item.get("has_warranty", {}).get("flag"):
         return "profesional"
+    if _ACCESORIO_TITULO.search(normalizar(item.get("title", ""))):
+        return "accesorio"
     texto = normalizar(f"{item.get('title', '')} . {item.get('description', '')}")
     if _PROHIBIDAS.search(texto):
         return "palabra_prohibida"

@@ -91,7 +91,7 @@ def _almacenamiento_mac(t: str) -> int | None:
 
 # ---------------------------------------------------------------- iPhone
 _IPHONE = re.compile(
-    r"iphone\s*(1[2-7])\s*(pro\s*max|pro|plus|mini|e)?\b|iphone\s*(air)\b|iphone\s*(16e|17e)\b"
+    r"iphone\s*(1[1-9])\s*(pro\s*max|pro|plus|mini|e)?\b|iphone\s*(air)\b|iphone\s*(16e|17e)\b"
 )
 
 
@@ -133,6 +133,7 @@ _DRONES = [
     (r"avata\s*2", "dji-avata-2", "DJI Avata 2"),
     (r"\bavata\b", "dji-avata", "DJI Avata"),
     (r"\bflip\b", "dji-flip", "DJI Flip"),
+    (r"\bfpv\b", "dji-fpv", "DJI FPV"),
     (r"\bneo\s*2\b", "dji-neo-2", "DJI Neo 2"),
     (r"\bneo\b", "dji-neo", "DJI Neo"),
 ]
@@ -159,22 +160,28 @@ def _ipad(t: str) -> Modelo | None:
         return None
     m = re.search(r"ipad\s*(pro|air|mini)?", t)
     linea = (m.group(1) if m else None) or "base"
-    chip = re.search(r"\b(m[1-5]|a1[5-8](?:\s*pro)?)\b", t)
-    gen = re.search(r"(\d{1,2})\s*(?:a|ª|º)?\s*(?:gen|generacion)", t)
+    chip = re.search(r"\b(m[1-9]|a1[4-8](?:\s*pro)?)\b", t)
+    gen = re.search(r"(\d{1,2})\s*\.?\s*(?:a|ª|º)?\s*(?:gen|generacion)", t)
     tam = re.search(r"\b(11|12[.,]9|13|10[.,]9|8[.,]3)\s*(?:\"|pulgadas|pulg|inch|\b)", t)
-    if linea == "base":
+    if linea == "base" and chip and chip.group(1).startswith("a16"):
+        ident = "a16"
+    elif linea == "base":
         if not gen:
-            g2 = re.search(r"ipad\s*(9|10|11)\b", t)
+            g2 = re.search(r"ipad\s*(9|10|11)\b(?![.,]\d)", t)
             gen = g2
         if not gen:
             return None
         ident = f"gen{gen.group(1)}"
     elif chip:
         ident = re.sub(r"\s+", "", chip.group(1))
-    elif linea == "mini" and gen:
-        ident = f"gen{gen.group(1)}"
     else:
-        return None  # sin chip ni generación no sabemos qué iPad es
+        if not gen:
+            gen = re.search(r"ipad\s*(?:air|mini)\s*(\d)\b(?![.,]\d)", t)
+        if not gen:
+            return None
+        ident = f"gen{gen.group(1)}"
+        # Mismo aparato, distinto nombre: el iPad Air 5 es el Air M1.
+        ident = {("air", "gen5"): "m1"}.get((linea, ident), ident)
     base = f"ipad-{linea}-{ident}"
     nombre = f"iPad {linea.title() if linea != 'base' else ''} {ident.upper()}".replace("  ", " ")
     if linea in ("pro", "air") and tam:
@@ -198,14 +205,16 @@ def _mac(t: str) -> Modelo | None:
         linea = "mac-studio"
     else:
         return None
-    chip = re.search(r"\bm\s?([1-5])\s*(pro|max|ultra)?\b", t)
+    chip = re.search(r"\bm\s?([1-9])\s*(pro|max|ultra)?\b", t)
     if not chip:
         return None  # Intel o sin especificar: fuera
     ident = f"m{chip.group(1)}" + (f"-{chip.group(2)}" if chip.group(2) else "")
     base = f"{linea}-{ident}"
     nombre = linea.replace("-", " ").title().replace("Macbook", "MacBook") + " " + ident.upper().replace("-", " ")
     if linea.startswith("macbook"):
-        tam = re.search(r"\b(13|14|15|16)\s*(?:\"|pulgadas|pulg|inch|\b)", t)
+        tam = (re.search(r"\b(13|14|15|16)(?:[.,]\d)?\s*(?:\"|pulgadas|pulg|inch)", t)
+               or re.search(r"\b(13|14|15|16)[.,]\d\b", t)
+               or re.search(r"macbook\s*(?:air|pro)\s*(13|14|15|16)\b(?!\s*gb)", t))
         if tam:
             base += f"-{tam.group(1)}"
             nombre += f' {tam.group(1)}"'
@@ -223,10 +232,16 @@ def identificar(titulo: str, descripcion: str = "", categoria: str | None = None
     orden = [categoria] if categoria else list(detectores)
     for cat in orden:
         mod = detectores[cat](t)
-        if mod is None:
-            continue
-        # Completar capacidad/RAM con la descripción si el título no la trae.
         mod2 = detectores[cat](completo)
+        if mod is None:
+            # iPad y Mac: a veces el chip o la generación solo vienen en la descripción.
+            if cat in ("ipad", "mac") and mod2 is not None:
+                return mod2
+            continue
+        if mod2 and mod2.base != mod.base and mod2.base.startswith(mod.base) and cat in ("ipad", "mac"):
+            mod.base = mod2.base  # la descripción añade pulgadas
+            mod.nombre = mod2.nombre
+        # Completar capacidad/RAM con la descripción si el título no la trae.
         if mod2 and mod2.base.split("-combo")[0] == mod.base.split("-combo")[0]:
             if mod.almacenamiento is None and mod2.almacenamiento:
                 mod.almacenamiento = mod2.almacenamiento
