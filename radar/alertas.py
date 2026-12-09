@@ -29,8 +29,12 @@ def foto(item: dict) -> str | None:
     return imgs[0]["urls"].get("medium") if imgs else None
 
 
+ESTADOS = {"new": "nuevo", "as_good_as_new": "como nuevo", "good": "buen estado",
+           "fair": "aceptable", "has_given_it_all": "muy usado"}
+
+
 def texto_alerta(item: dict, modelo: Modelo, v: Valoracion, bateria: int | None,
-                 ahora: float | None = None) -> str:
+                 ahora: float | None = None, ficha: dict | None = None) -> str:
     e = html.escape
     ahora = ahora or time.time()
     precio = item["price"]["amount"]
@@ -59,6 +63,17 @@ def texto_alerta(item: dict, modelo: Modelo, v: Valoracion, bateria: int | None,
     if modelo.extras:
         lineas.append("➕ " + ", ".join(modelo.extras))
     lineas.append(f"📍 {e(loc.get('city', '?'))} · {envio} · ⏱️ {hace}")
+    if ficha:
+        estado = ((ficha.get("type_attributes") or {}).get("condition") or {}).get("value")
+        cont = ficha.get("counters") or {}
+        partes = []
+        if estado:
+            partes.append(f"Estado: {ESTADOS.get(estado, estado)}")
+        partes.append(f"👀 {cont.get('views', 0)} visitas · 💬 {cont.get('conversations', 0)} ya le han escrito")
+        lineas.append(" · ".join(partes))
+    if precio < v.mediana * 0.65:
+        lineas.append("⚠️ <b>Demasiado barato: posible estafa.</b> Nada de pagar fuera de Wallapop, "
+                      "ni señal, ni Bizum. Si es en mano, prueba el aparato antes de pagar.")
     oferta = v.oferta_inicial
     con_envio = (item.get("shipping") or {}).get("user_allows_shipping")
     forma = "con envío por Wallapop" if con_envio else "y paso a recogerlo"

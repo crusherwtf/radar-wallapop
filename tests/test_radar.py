@@ -238,6 +238,34 @@ class TestPasadaCompleta(unittest.TestCase):
         self.assertEqual(self.pasar([anuncio("s", "iPhone 15 Pro 256GB", 150, ahora=self.ahora)]), [])
         self.assertEqual(self.estado["dia"]["descartes"].get("precio_sospechoso"), 1)
 
+    def test_anuncio_borrado_no_se_avisa(self):
+        """Caso real 9-dic-2026: alerta de un anuncio que ya daba 404 al abrirlo."""
+        class ClienteBorrado(ClienteFalso):
+            def detalle(self, _id):
+                return None
+        av = Avisador(None)
+        item = anuncio("borrado", "iPhone 15 Pro 256GB", 400, ahora=self.ahora)
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            ejecutar(CFG, self.estado, ClienteBorrado({"iphone": [item]}), av, ahora=self.ahora)
+        self.assertEqual(av.enviados, [])
+        self.assertEqual(self.estado["dia"]["descartes"].get("ya_no_existe"), 1)
+
+    def test_ficha_anade_interesados_y_aviso_estafa(self):
+        class ClienteVivo(ClienteFalso):
+            def detalle(self, _id):
+                return {"counters": {"views": 40, "conversations": 3},
+                        "type_attributes": {"condition": {"value": "as_good_as_new"}}}
+        av = Avisador(None)
+        item = anuncio("vivo", "iPhone 15 Pro 256GB", 400, ahora=self.ahora)
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            ejecutar(CFG, self.estado, ClienteVivo({"iphone": [item]}), av, ahora=self.ahora)
+        self.assertEqual(len(av.enviados), 1)
+        self.assertIn("3 ya le han escrito", av.enviados[0])
+        self.assertIn("como nuevo", av.enviados[0])
+        self.assertIn("posible estafa", av.enviados[0])  # 400 frente a ~720 de mercado
+
     def test_alerta_respeta_limite_caption(self):
         item = anuncio("c", "iPhone 15 Pro 256GB " + "x" * 200, 400, desc="y" * 3000, ahora=self.ahora)
         mod = identificar(item["title"], item["description"], "iphone")

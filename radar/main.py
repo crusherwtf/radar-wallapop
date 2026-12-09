@@ -134,7 +134,7 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
                 if precio > cfg["max_precio_compra"]:
                     descarte("caro")
                 else:
-                    _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte)
+                    _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente)
             mercado.observar(modelo, iid, precio, ahora)
 
     mercado.purgar(ahora)
@@ -149,7 +149,7 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
     return estado
 
 
-def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte) -> None:
+def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente=None) -> None:
     med = mercado.mediana(modelo, cfg["muestras_minimas"], excluir=item["id"])
     if med is None:
         descarte("sin_datos_mercado")
@@ -168,7 +168,13 @@ def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte)
                                  "url": url_anuncio(item)})
             dia["cerca"] = sorted(dia["cerca"], key=lambda c: -c["margen"])[:5]
         return
-    avisador.alerta(texto_alerta(item, modelo, v, bat, ahora), foto(item), url_anuncio(item))
+    ficha = None
+    if cliente is not None and hasattr(cliente, "detalle"):
+        ficha = cliente.detalle(item["id"])
+        if ficha is None:
+            descarte("ya_no_existe")  # vendido o borrado antes de avisar
+            return
+    avisador.alerta(texto_alerta(item, modelo, v, bat, ahora, ficha), foto(item), url_anuncio(item))
     dia["alertas"] += 1
 
 

@@ -50,6 +50,24 @@ class Cliente:
                 raise Bloqueado(f"HTTP {e.code}") from e
             raise
 
+    def detalle(self, item_id: str) -> dict | None:
+        """Ficha del anuncio justo antes de avisar. None si ya no existe (vendido o borrado)."""
+        espera = self.pausa - (time.monotonic() - self._ultima)
+        if espera > 0:
+            time.sleep(espera)
+        req = urllib.request.Request(f"https://api.wallapop.com/api/v3/items/{item_id}", headers=CABECERAS)
+        self._ultima = time.monotonic()
+        self.peticiones += 1
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410):
+                return None
+            if e.code in (401, 403, 429):
+                raise Bloqueado(f"HTTP {e.code}") from e
+            raise
+
     def buscar(self, keywords: str, *, categoria: int = 24200, min_precio: int = 0,
                max_precio: int = 100000, paginas: int = 1, hasta_ts: float | None = None):
         """Anuncios más nuevos primero. Se detiene al llegar a anuncios anteriores a ``hasta_ts``."""
