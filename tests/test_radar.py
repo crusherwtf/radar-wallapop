@@ -180,6 +180,46 @@ class TestMercado(unittest.TestCase):
         self.assertEqual(valorar(780, 800, 20, "k", CFG_BASE).tipo, "nada")
 
 
+class TestLiquidez(unittest.TestCase):
+    DIA = 86400
+
+    def test_desaparece_rapido_y_lento(self):
+        from radar.liquidez import Liquidez
+        t0 = 1_000_000_000
+        liq = Liquidez()
+        for i in range(6):                       # 6 se venden en ~3 días
+            liq.seguir(f"r{i}", "iphone-15", t0, t0)
+        for i in range(4):                       # 4 siguen a la venta a los 20 días
+            liq.seguir(f"l{i}", "iphone-15", t0, t0)
+        for i in range(6):
+            liq.resultado(f"r{i}", False, t0 + 3 * self.DIA)
+        for i in range(4):
+            liq.resultado(f"l{i}", True, t0 + 20 * self.DIA)
+        v = liq.velocidad("iphone-15", t0 + 20 * self.DIA)
+        self.assertEqual(v.muestras, 10)
+        self.assertAlmostEqual(v.pct_14, 0.6)
+        self.assertEqual(v.mediana_dias, 3.0)
+
+    def test_programacion_de_revisiones(self):
+        from radar.liquidez import Liquidez
+        t0 = 1_000_000_000
+        liq = Liquidez()
+        liq.seguir("a", "k", t0, t0)
+        self.assertEqual(liq.pendientes(t0 + 3600, 8), [])           # aún no toca
+        self.assertEqual(liq.pendientes(t0 + self.DIA, 8), ["a"])    # al día siguiente sí
+        liq.seguir("a", "k", t0, t0 + self.DIA)                       # visto vivo en una búsqueda
+        self.assertEqual(liq.pendientes(t0 + self.DIA + 60, 8), [])  # se aplaza la revisión
+        liq.resultado("a", True, t0 + 31 * self.DIA)                  # 30 días sin venderse
+        self.assertEqual(liq.cerrados["k"], [[31.0, False]])
+
+    def test_limite_por_modelo(self):
+        from radar.liquidez import Liquidez, MAX_POR_MODELO
+        liq = Liquidez()
+        for i in range(MAX_POR_MODELO + 10):
+            liq.seguir(str(i), "k", 0, 0)
+        self.assertEqual(len(liq.seg), MAX_POR_MODELO)
+
+
 class ClienteFalso:
     def __init__(self, por_keyword):
         self.por_keyword = por_keyword
@@ -279,6 +319,20 @@ class TestPasadaCompleta(unittest.TestCase):
         self.assertEqual(self.pasar([item("ibiza", "07800", False)]), [])
         self.assertEqual(len(self.pasar([item("bcn", "08001", True)])), 1)
         self.assertEqual(self.estado["dia"]["descartes"].get("en_mano_fuera_de_mallorca"), 2)
+
+    def test_modelo_que_se_vende_lento_no_alerta(self):
+        liq = self.estado["liquidez"]
+        liq.setdefault("cerrados", {})["iphone-15-pro"] = [[25.0, True]] * 6 + [[3.0, True]] * 2
+        self.assertEqual(self.pasar([anuncio("lento", "iPhone 15 Pro 256GB", 400, ahora=self.ahora)]), [])
+        self.assertEqual(self.estado["dia"]["descartes"].get("se_vende_lento"), 1)
+
+    def test_modelo_rapido_muestra_velocidad(self):
+        liq = self.estado["liquidez"]
+        liq.setdefault("cerrados", {})["iphone-15-pro"] = [[4.0, True]] * 8 + [[30.0, False]] * 2
+        enviados = self.pasar([anuncio("rapido", "iPhone 15 Pro 256GB", 400, ahora=self.ahora)])
+        self.assertEqual(len(enviados), 1)
+        self.assertIn("80 %", enviados[0])
+        self.assertIn("~4 días", enviados[0])
 
     def test_alerta_respeta_limite_caption(self):
         item = anuncio("c", "iPhone 15 Pro 256GB " + "x" * 200, 400, desc="y" * 3000, ahora=self.ahora)

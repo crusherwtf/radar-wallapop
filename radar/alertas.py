@@ -35,7 +35,8 @@ ESTADOS = {"new": "nuevo", "as_good_as_new": "como nuevo", "good": "buen estado"
 
 
 def texto_alerta(item: dict, modelo: Modelo, v: Valoracion, bateria: int | None,
-                 ahora: float | None = None, ficha: dict | None = None) -> str:
+                 ahora: float | None = None, ficha: dict | None = None, vel=None,
+                 muestras_min: int = 8) -> str:
     e = html.escape
     ahora = ahora or time.time()
     precio = item["price"]["amount"]
@@ -74,6 +75,11 @@ def texto_alerta(item: dict, modelo: Modelo, v: Valoracion, bateria: int | None,
             partes.append(f"Estado: {ESTADOS.get(estado, estado)}")
         partes.append(f"👀 {cont.get('views', 0)} visitas · 💬 {cont.get('conversations', 0)} ya le han escrito")
         lineas.append(" · ".join(partes))
+    if vel is not None and vel.muestras >= muestras_min:
+        med = f" · suele irse en ~{vel.mediana_dias:.0f} días" if vel.mediana_dias is not None else ""
+        lineas.append(f"⏱️ Se vende en ≤14 días el {vel.pct_14 * 100:.0f} % ({vel.muestras} anuncios){med}")
+    else:
+        lineas.append("⏱️ Velocidad de venta: aún sin datos de este modelo")
     if precio < v.mediana * 0.65:
         lineas.append("⚠️ <b>Demasiado barato: posible estafa.</b> Nada de pagar fuera de Wallapop, "
                       "ni señal, ni Bizum. Si es en mano, prueba el aparato antes de pagar.")

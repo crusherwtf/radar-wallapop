@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from .alertas import foto, texto_alerta, texto_resumen, url_anuncio
 from .filtros import motivo_descarte, motivo_entrega
+from .liquidez import Liquidez
 from .mercado import Mercado, valorar
 from .modelos import bateria, identificar
 from .telegram import Telegram
@@ -77,6 +78,7 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
              arranque: bool = False) -> dict:
     ahora = ahora or time.time()
     mercado = Mercado(estado.setdefault("precios", {}))
+    liquidez = Liquidez(estado.setdefault("liquidez", {}))
     vistos: dict[str, float] = estado.setdefault("vistos", {})
     hoy = dt.datetime.fromtimestamp(ahora, MADRID).date().isoformat()
     dia = estado.get("dia") or {}
@@ -136,8 +138,21 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
                 elif (m := motivo_entrega(item)):
                     descarte(m)  # sigue contando para el precio de mercado
                 else:
-                    _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente)
+                    _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente,
+                             liquidez)
             mercado.observar(modelo, iid, precio, ahora)
+            liquidez.seguir(iid, modelo.base, item.get("created_at", ahora * 1000) / 1000, ahora)
+
+    if not arranque and hasattr(cliente, "detalle"):
+        # Revisar unos pocos anuncios seguidos: ¿siguen a la venta?
+        for iid in liquidez.pendientes(ahora, cfg.get("revisiones_por_pasada", 8)):
+            try:
+                ficha = cliente.detalle(iid)
+            except Bloqueado:
+                raise
+            except Exception:
+                continue
+            liquidez.resultado(iid, ficha is not None, ahora)
 
     mercado.purgar(ahora)
     estado["precios"] = mercado.datos
@@ -151,7 +166,8 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
     return estado
 
 
-def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente=None) -> None:
+def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente=None,
+             liquidez=None) -> None:
     med = mercado.mediana(modelo, cfg["muestras_minimas"], excluir=item["id"])
     if med is None:
         descarte("sin_datos_mercado")
@@ -170,13 +186,17 @@ def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte,
                                  "url": url_anuncio(item)})
             dia["cerca"] = sorted(dia["cerca"], key=lambda c: -c["margen"])[:5]
         return
+    vel = liquidez.velocidad(modelo.base, ahora) if liquidez else None
+    if vel and vel.muestras >= cfg.get("liquidez_muestras_min", 8) and vel.pct_14 < cfg.get("liquidez_min_14d", 0.5):
+        descarte("se_vende_lento")
+        return
     ficha = None
     if cliente is not None and hasattr(cliente, "detalle"):
         ficha = cliente.detalle(item["id"])
         if ficha is None:
             descarte("ya_no_existe")  # vendido o borrado antes de avisar
             return
-    avisador.alerta(texto_alerta(item, modelo, v, bat, ahora, ficha), foto(item), url_anuncio(item))
+    avisador.alerta(texto_alerta(item, modelo, v, bat, ahora, ficha, vel, cfg.get("liquidez_muestras_min", 8)), foto(item), url_anuncio(item))
     dia["alertas"] += 1
 
 

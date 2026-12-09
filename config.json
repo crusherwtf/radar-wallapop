@@ -10,6 +10,9 @@
   "precio_sospechoso": 0.4,
   "pausa_segundos": 2.5,
   "hora_resumen": 21,
+  "revisiones_por_pasada": 8,
+  "liquidez_min_14d": 0.5,
+  "liquidez_muestras_min": 8,
   "margen_minimo": {
     "iphone": 150,
     "dron": 150,
