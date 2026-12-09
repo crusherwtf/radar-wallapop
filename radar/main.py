@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 from .alertas import foto, texto_alerta, texto_resumen, url_anuncio
 from .filtros import motivo_descarte, motivo_entrega
 from .liquidez import Liquidez
+from . import tiendas
 from .mercado import Mercado, valorar
 from .modelos import bateria, identificar
 from .telegram import Telegram
@@ -75,7 +76,7 @@ class Avisador:
 
 
 def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: float | None = None,
-             arranque: bool = False) -> dict:
+             arranque: bool = False, descargar_rss=tiendas.descargar) -> dict:
     ahora = ahora or time.time()
     mercado = Mercado(estado.setdefault("precios", {}))
     liquidez = Liquidez(estado.setdefault("liquidez", {}))
@@ -154,6 +155,9 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
                 continue
             liquidez.resultado(iid, ficha is not None, ahora)
 
+    if not arranque and cfg.get("tiendas", {}).get("activo"):
+        _revisar_tiendas(cfg, mercado, liquidez, vistos, avisador, ahora, descarte, descargar_rss, dia)
+
     mercado.purgar(ahora)
     estado["precios"] = mercado.datos
     corte = ahora - 4 * 86400
@@ -164,6 +168,44 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
         avisador.mensaje(texto_resumen(dia, sorted(dia["cerca"], key=lambda c: -c["margen"])))
         dia["resumen_enviado"] = True
     return estado
+
+
+def _revisar_tiendas(cfg, mercado, liquidez, vistos, avisador, ahora, descarte, descargar_rss,
+                     dia) -> None:
+    """Ofertas nuevas de Chollómetro que dejan margen revendiendo en Wallapop."""
+    ct = cfg["tiendas"]
+    try:
+        lista = tiendas.ofertas(descargar_rss())
+    except Exception as e:  # un fallo de Chollómetro no debe tumbar el radar de Wallapop
+        print(f"Chollómetro no disponible: {e}", file=sys.stderr)
+        return
+    for o in lista:
+        if o["id"] in vistos:
+            continue
+        vistos[o["id"]] = ahora
+        if o["ts"] and ahora - o["ts"] > cfg["max_horas_anuncio"] * 3600:
+            continue
+        if o["precio"] > ct["max_precio"]:
+            descarte("tienda_caro")
+            continue
+        med = mercado.mediana(o["modelo"], cfg["muestras_minimas"])
+        if med is None:
+            descarte("tienda_sin_datos_mercado")
+            continue
+        _, mediana, muestras = med
+        reventa = mediana * cfg["factor_reventa"]
+        margen = reventa - o["precio"] - ct["coste_fijo"]
+        if margen < ct["margen_minimo"]:
+            descarte("tienda_sin_margen")
+            continue
+        vel = liquidez.velocidad(o["modelo"].base, ahora)
+        mmin = cfg.get("liquidez_muestras_min", 8)
+        if vel.muestras >= mmin and vel.pct_14 < cfg.get("liquidez_min_14d", 0.5):
+            descarte("tienda_se_vende_lento")
+            continue
+        avisador.alerta(tiendas.texto_oferta(o, mediana, muestras, reventa, margen, vel, mmin),
+                        o["foto"], o["url"])
+        dia["alertas"] += 1
 
 
 def _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente=None,

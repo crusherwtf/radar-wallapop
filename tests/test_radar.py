@@ -334,6 +334,55 @@ class TestPasadaCompleta(unittest.TestCase):
         self.assertIn("80 %", enviados[0])
         self.assertIn("~4 días", enviados[0])
 
+    def _rss(self, entradas):
+        import email.utils
+        fecha = email.utils.formatdate(self.ahora - 600)
+        items = "".join(
+            f'<item><pepper:merchant name="{t}" price="{p}"/><title><![CDATA[{tit}]]></title>'
+            f'<link>https://www.chollometro.com/ofertas/x-{i}</link><guid>g{i}</guid><pubDate>{fecha}</pubDate></item>'
+            for i, (tit, t, p) in enumerate(entradas))
+        return (f'<?xml version="1.0"?><rss xmlns:pepper="http://www.pepper.com/rss" '
+                f'xmlns:media="http://search.yahoo.com/mrss/"><channel>{items}</channel></rss>').encode()
+
+    def test_ofertas_de_tienda(self):
+        cfg = CFG | {"tiendas": {"activo": True, "margen_minimo": 60, "coste_fijo": 5, "max_precio": 1500}}
+        rss = self._rss([
+            ("Apple iPhone 15 Pro 256GB Titanio", "Amazon", "520,00€"),        # mercado ~720 → margen ~137
+            ("Apple iPhone 15 Pro 256GB", "MediaMarkt", "699€"),                # sin margen
+            ("Funda Apple iPhone 15 Pro MagSafe", "Amazon", "19,99€"),          # accesorio
+            ("iPhone 15 Pro 256GB reacondicionado", "Back Market", "400€"),     # no es nuevo
+            ("iPhone 15 Pro 256GB", "AliExpress", "300€"),                       # tienda excluida
+            ("LEGO Icons Casco de Sauron", "Amazon", "50€"),                     # no es de lo nuestro
+        ])
+        av = Avisador(None)
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            ejecutar(cfg, self.estado, ClienteFalso({}), av, ahora=self.ahora, descargar_rss=lambda: rss)
+        self.assertEqual(len(av.enviados), 1)
+        self.assertIn("OFERTA EN TIENDA", av.enviados[0])
+        self.assertIn("Amazon", av.enviados[0])
+        self.assertIn("30 días", av.enviados[0])
+        # Repetir la misma pasada no repite el aviso
+        av2 = Avisador(None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            ejecutar(cfg, self.estado, ClienteFalso({}), av2, ahora=self.ahora, descargar_rss=lambda: rss)
+        self.assertEqual(av2.enviados, [])
+
+    def test_fallo_de_chollometro_no_tumba_el_radar(self):
+        cfg = CFG | {"tiendas": {"activo": True, "margen_minimo": 60, "coste_fijo": 5, "max_precio": 1500}}
+        def roto():
+            raise OSError("sin red")
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            ejecutar(cfg, self.estado, ClienteFalso({}), Avisador(None), ahora=self.ahora, descargar_rss=roto)
+
+    def test_precio_euros(self):
+        from radar.tiendas import precio_eur
+        self.assertEqual(precio_eur("1.299,00€"), 1299.0)
+        self.assertEqual(precio_eur("75,69€"), 75.69)
+        self.assertEqual(precio_eur("50€"), 50.0)
+        self.assertIsNone(precio_eur("GRATIS"))
+
     def test_alerta_respeta_limite_caption(self):
         item = anuncio("c", "iPhone 15 Pro 256GB " + "x" * 200, 400, desc="y" * 3000, ahora=self.ahora)
         mod = identificar(item["title"], item["description"], "iphone")

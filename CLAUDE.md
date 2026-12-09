@@ -1,6 +1,6 @@
 # Radar Wallapop
 
-Bot de Telegram (@RadarChollosReventa_bot) que busca en Wallapop España iPhone, drones DJI, iPad y Mac con chip M baratos para revender (margen mínimo 150 €).
+Bot de Telegram (@RadarChollosReventa_bot) que busca en Wallapop España iPhone, drones DJI, iPad y Mac con chip M baratos para revender (margen mínimo 150 €), y ofertas de tiendas en Chollómetro para comprar nuevo con devolución y revender en Wallapop (margen mínimo 60 €). El usuario vive en Mallorca.
 
 - Antes de tocar nada: `docs/mapa-funciones.json`. Si creas una función, añádela.
 - Solo librería estándar de Python (arranque rápido en Actions = menos minutos).
