@@ -40,6 +40,19 @@ SENALES_TIENDA = re.compile(
 )
 
 
+def en_mallorca(item: dict) -> bool:
+    """Códigos postales 07000–07699 = Mallorca (07700+ son Menorca, Ibiza y Formentera)."""
+    cp = str((item.get("location") or {}).get("postal_code") or "")
+    return len(cp) == 5 and cp.isdigit() and 7000 <= int(cp) <= 7699
+
+
+def motivo_entrega(item: dict) -> str | None:
+    """El usuario está en Mallorca: vale cualquier anuncio con envío, o en mano dentro de la isla."""
+    if (item.get("shipping") or {}).get("user_allows_shipping"):
+        return None
+    return None if en_mallorca(item) else "en_mano_fuera_de_mallorca"
+
+
 def motivo_descarte(item: dict, *, max_precio: float) -> str | None:
     """Devuelve el motivo por el que el anuncio NO interesa, o None si pasa."""
     precio = item["price"]["amount"]

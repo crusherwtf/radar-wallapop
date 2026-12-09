@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import time
 
+from .filtros import en_mallorca
 from .mercado import Valoracion
 from .modelos import Modelo
 
@@ -42,6 +43,8 @@ def texto_alerta(item: dict, modelo: Modelo, v: Valoracion, bateria: int | None,
     hace = f"hace {minutos} min" if minutos < 120 else f"hace {minutos // 60} h"
     loc = item.get("location") or {}
     envio = "🚚 envío" if (item.get("shipping") or {}).get("user_allows_shipping") else "🤝 solo en mano"
+    if en_mallorca(item):
+        envio = "🏝️ en Mallorca · " + envio
     cabecera = "🔥 <b>CHOLLO</b>" if v.tipo == "chollo" else "🤝 <b>A NEGOCIAR</b>"
     aviso_clave = ""
     if v.clave_usada != modelo.clave:

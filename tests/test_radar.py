@@ -266,6 +266,20 @@ class TestPasadaCompleta(unittest.TestCase):
         self.assertIn("como nuevo", av.enviados[0])
         self.assertIn("posible estafa", av.enviados[0])  # 400 frente a ~720 de mercado
 
+    def test_entrega_mallorca(self):
+        """El usuario vive en Mallorca: envío desde cualquier sitio, o en mano solo en la isla."""
+        def item(id_, cp, envio):
+            x = anuncio(id_, "iPhone 15 Pro 256GB", 400, ahora=self.ahora)
+            x["location"] = {"city": "X", "postal_code": cp}
+            x["shipping"] = {"user_allows_shipping": envio}
+            return x
+        self.assertEqual(len(self.pasar([item("palma", "07001", False)])), 1)
+        self.assertIn("Mallorca", self.pasar([item("inca", "07300", False)])[0])
+        self.assertEqual(self.pasar([item("madrid", "28001", False)]), [])
+        self.assertEqual(self.pasar([item("ibiza", "07800", False)]), [])
+        self.assertEqual(len(self.pasar([item("bcn", "08001", True)])), 1)
+        self.assertEqual(self.estado["dia"]["descartes"].get("en_mano_fuera_de_mallorca"), 2)
+
     def test_alerta_respeta_limite_caption(self):
         item = anuncio("c", "iPhone 15 Pro 256GB " + "x" * 200, 400, desc="y" * 3000, ahora=self.ahora)
         mod = identificar(item["title"], item["description"], "iphone")

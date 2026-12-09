@@ -4,7 +4,7 @@
   "max_horas_anuncio": 3,
   "muestras_minimas": 8,
   "factor_reventa": 0.92,
-  "coste_fijo": 8,
+  "coste_fijo": 10,
   "coste_pct": 0.05,
   "margen_negociacion": 0.15,
   "precio_sospechoso": 0.4,

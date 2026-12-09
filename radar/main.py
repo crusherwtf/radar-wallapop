@@ -17,7 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .alertas import foto, texto_alerta, texto_resumen, url_anuncio
-from .filtros import motivo_descarte
+from .filtros import motivo_descarte, motivo_entrega
 from .mercado import Mercado, valorar
 from .modelos import bateria, identificar
 from .telegram import Telegram
@@ -133,6 +133,8 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
             if es_nuevo and not arranque:
                 if precio > cfg["max_precio_compra"]:
                     descarte("caro")
+                elif (m := motivo_entrega(item)):
+                    descarte(m)  # sigue contando para el precio de mercado
                 else:
                     _evaluar(item, modelo, precio, cfg, mercado, dia, avisador, ahora, descarte, cliente)
             mercado.observar(modelo, iid, precio, ahora)
