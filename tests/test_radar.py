@@ -357,7 +357,7 @@ class TestPasadaCompleta(unittest.TestCase):
         av = Avisador(None)
         import io, contextlib
         with contextlib.redirect_stdout(io.StringIO()):
-            ejecutar(cfg, self.estado, ClienteFalso({}), av, ahora=self.ahora, descargar_rss=lambda: rss)
+            ejecutar(cfg, self.estado, ClienteFalso({}), av, ahora=self.ahora, descargar_rss=lambda url: rss)
         self.assertEqual(len(av.enviados), 1)
         self.assertIn("OFERTA EN TIENDA", av.enviados[0])
         self.assertIn("Amazon", av.enviados[0])
@@ -365,16 +365,45 @@ class TestPasadaCompleta(unittest.TestCase):
         # Repetir la misma pasada no repite el aviso
         av2 = Avisador(None)
         with contextlib.redirect_stdout(io.StringIO()):
-            ejecutar(cfg, self.estado, ClienteFalso({}), av2, ahora=self.ahora, descargar_rss=lambda: rss)
+            ejecutar(cfg, self.estado, ClienteFalso({}), av2, ahora=self.ahora, descargar_rss=lambda url: rss)
         self.assertEqual(av2.enviados, [])
 
     def test_fallo_de_chollometro_no_tumba_el_radar(self):
         cfg = CFG | {"tiendas": {"activo": True, "margen_minimo": 60, "coste_fijo": 5, "max_precio": 1500}}
-        def roto():
+        def roto(url):
             raise OSError("sin red")
         import io, contextlib
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ejecutar(cfg, self.estado, ClienteFalso({}), Avisador(None), ahora=self.ahora, descargar_rss=roto)
+
+    def test_wallapop_bloqueado_no_apaga_las_tiendas(self):
+        """Del 10 al 17 de diciembre un 403 cortaba la pasada antes de mirar Chollómetro."""
+        from radar.wallapop import Bloqueado
+        cfg = CFG | {"tiendas": {"activo": True, "margen_minimo": 60, "coste_fijo": 5, "max_precio": 1500}}
+        rss = self._rss([("Apple iPhone 15 Pro 256GB Titanio", "Amazon", "520,00€")])
+        intentos = []
+
+        class ClienteBloqueado:
+            def buscar(self, *a, **k):
+                intentos.append(1)
+                raise Bloqueado("HTTP 403")
+                yield
+        import io, contextlib
+        av = Avisador(None)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            for i in range(6):
+                ejecutar(cfg, self.estado, ClienteBloqueado(), av, ahora=self.ahora + i * 900,
+                         descargar_rss=lambda url: rss)
+            self.assertEqual(len(intentos), 3)  # al tercer rechazo deja de insistir
+            self.assertEqual(sum("OFERTA EN TIENDA" in t for t in av.enviados), 1)
+            self.assertEqual(sum("no deja entrar" in t for t in av.enviados), 1)
+            ejecutar(cfg, self.estado, ClienteBloqueado(), av, ahora=self.ahora + 14 * 3600,
+                     descargar_rss=lambda url: rss)
+            self.assertEqual(len(intentos), 4)
+            self.assertEqual(sum("no deja entrar" in t for t in av.enviados), 1)
+            ejecutar(cfg, self.estado, ClienteFalso({}), av, ahora=self.ahora + 27 * 3600,
+                     descargar_rss=lambda url: rss)
+        self.assertNotIn("bloqueo", self.estado)  # si vuelve a dejar entrar, todo normal
 
     def test_precio_euros(self):
         from radar.tiendas import precio_eur

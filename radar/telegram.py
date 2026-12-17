@@ -31,10 +31,11 @@ class Telegram:
         return bool(self._post("sendMessage", datos).get("ok"))
 
     def alerta(self, texto: str, foto: str | None, url: str) -> bool:
-        boton = {"inline_keyboard": [[{"text": "Abrir en Wallapop", "url": url}]]}
+        rotulo = "Abrir en Wallapop" if "wallapop.com" in url else "Ver la oferta"
+        boton = {"inline_keyboard": [[{"text": rotulo, "url": url}]]}
         if foto and len(texto) <= 1024:
             r = self._post("sendPhoto", {"chat_id": self.chat_id, "photo": foto, "caption": texto,
                                          "parse_mode": "HTML", "reply_markup": boton})
             if r.get("ok"):
                 return True
-        return self.mensaje(texto, ("Abrir en Wallapop", url))
+        return self.mensaje(texto, (rotulo, url))

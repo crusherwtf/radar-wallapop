@@ -27,6 +27,8 @@ from .wallapop import Bloqueado, Cliente
 
 RAIZ = Path(__file__).resolve().parent.parent
 MADRID = ZoneInfo("Europe/Madrid")
+BLOQUEOS_PARA_AVISAR = 3
+HORAS_ENTRE_INTENTOS = 12
 
 
 def cargar_estado(ruta: Path) -> dict:
@@ -88,11 +90,53 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
                "resumen_enviado": False}
     estado["dia"] = dia
     limite_nuevo = ahora - cfg["max_horas_anuncio"] * 3600
-    en_esta_pasada: set[str] = set()
 
     def descarte(motivo: str) -> None:
         dia["descartes"][motivo] = dia["descartes"].get(motivo, 0) + 1
 
+    if arranque or toca_wallapop(estado, ahora):
+        try:
+            _revisar_wallapop(cfg, estado, cliente, avisador, mercado, liquidez, vistos, dia, ahora,
+                              arranque, limite_nuevo, descarte)
+            estado.pop("bloqueo", None)
+        except Bloqueado as e:
+            # Wallapop no quiere atendernos: no se insiste, pero las tiendas se revisan igual.
+            b = estado.get("bloqueo") or {"desde": ahora, "seguidos": 0, "avisado": False}
+            estado["bloqueo"] = b | {"seguidos": b["seguidos"] + 1, "ultimo": ahora, "motivo": str(e)}
+            print(f"Wallapop ha frenado las peticiones: {e}", file=sys.stderr)
+
+    if not arranque and cfg.get("tiendas", {}).get("activo"):
+        _revisar_tiendas(cfg, mercado, liquidez, vistos, avisador, ahora, descarte, descargar_rss, dia)
+
+    mercado.purgar(ahora)
+    estado["precios"] = mercado.datos
+    corte = ahora - 4 * 86400
+    estado["vistos"] = {k: v for k, v in vistos.items() if v >= corte}
+
+    bloqueo = estado.get("bloqueo")
+    if bloqueo and bloqueo["seguidos"] >= BLOQUEOS_PARA_AVISAR and not bloqueo["avisado"]:
+        avisador.mensaje(
+            "⚠️ Wallapop no deja entrar al radar desde los servidores de GitHub. Lo intento solo dos veces al día y no te "
+            "vuelvo a avisar por esto. Las ofertas de tiendas siguen funcionando.")
+        bloqueo["avisado"] = True
+
+    hora = dt.datetime.fromtimestamp(ahora, MADRID).hour
+    if not arranque and not bloqueo and hora >= cfg["hora_resumen"] and not dia.get("resumen_enviado"):
+        avisador.mensaje(texto_resumen(dia, sorted(dia["cerca"], key=lambda c: -c["margen"])))
+        dia["resumen_enviado"] = True
+    return estado
+
+
+def toca_wallapop(estado: dict, ahora: float) -> bool:
+    """Tras varios rechazos seguidos se pregunta a Wallapop como mucho cada doce horas."""
+    b = estado.get("bloqueo")
+    return not b or b["seguidos"] < BLOQUEOS_PARA_AVISAR or ahora - b["ultimo"] >= HORAS_ENTRE_INTENTOS * 3600
+
+
+def _revisar_wallapop(cfg, estado, cliente, avisador, mercado, liquidez, vistos, dia, ahora,
+                      arranque, limite_nuevo, descarte) -> None:
+    """Anuncios nuevos de Wallapop. Lanza Bloqueado en cuanto Wallapop rechaza una petición."""
+    en_esta_pasada: set[str] = set()
     tareas = []
     for b in cfg["busquedas"]:
         if arranque:
@@ -155,30 +199,20 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
                 continue
             liquidez.resultado(iid, ficha is not None, ahora)
 
-    if not arranque and cfg.get("tiendas", {}).get("activo"):
-        _revisar_tiendas(cfg, mercado, liquidez, vistos, avisador, ahora, descarte, descargar_rss, dia)
-
-    mercado.purgar(ahora)
-    estado["precios"] = mercado.datos
-    corte = ahora - 4 * 86400
-    estado["vistos"] = {k: v for k, v in vistos.items() if v >= corte}
-
-    hora = dt.datetime.fromtimestamp(ahora, MADRID).hour
-    if not arranque and hora >= cfg["hora_resumen"] and not dia.get("resumen_enviado"):
-        avisador.mensaje(texto_resumen(dia, sorted(dia["cerca"], key=lambda c: -c["margen"])))
-        dia["resumen_enviado"] = True
-    return estado
-
 
 def _revisar_tiendas(cfg, mercado, liquidez, vistos, avisador, ahora, descarte, descargar_rss,
                      dia) -> None:
     """Ofertas nuevas de Chollómetro que dejan margen revendiendo en Wallapop."""
     ct = cfg["tiendas"]
-    try:
-        lista = tiendas.ofertas(descargar_rss())
-    except Exception as e:  # un fallo de Chollómetro no debe tumbar el radar de Wallapop
-        print(f"Chollómetro no disponible: {e}", file=sys.stderr)
-        return
+    lista, leidas = [], 0
+    for url in tiendas.LISTADOS:
+        try:
+            xml = descargar_rss(url)
+            lista += tiendas.ofertas(xml)
+            leidas += xml.count(b"<item>")
+        except Exception as e:  # un fallo de Chollómetro no debe tumbar el radar de Wallapop
+            print(f"Chollómetro no disponible: {e}", file=sys.stderr)
+    print(f"Tiendas: {leidas} ofertas leídas, {len(lista)} de nuestros productos")
     for o in lista:
         if o["id"] in vistos:
             continue
@@ -264,13 +298,6 @@ def main(argv: list[str] | None = None) -> int:
     inicio = time.time()
     try:
         ejecutar(cfg, estado, cliente, avisador, arranque=args.arranque)
-    except Bloqueado as e:
-        print(f"Wallapop ha frenado las peticiones: {e}", file=sys.stderr)
-        ultimo = estado.get("ultimo_aviso_bloqueo", 0)
-        if time.time() - ultimo > 6 * 3600:
-            avisador.mensaje(f"⚠️ Wallapop ha frenado al radar ({e}). Paro esta pasada y lo vuelvo a "
-                             "intentar en la siguiente. Si se repite mucho, hay que espaciar las búsquedas.")
-            estado["ultimo_aviso_bloqueo"] = time.time()
     finally:
         guardar_estado(ruta, estado)
     dia = estado.get("dia", {})

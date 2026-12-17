@@ -15,7 +15,8 @@ import xml.etree.ElementTree as ET
 
 from .modelos import identificar, normalizar
 
-RSS = "https://www.chollometro.com/rss/nuevos"
+# «nuevos» cubre una media hora; «populares», un par de horas con lo mejor votado.
+LISTADOS = ("https://www.chollometro.com/rss/nuevos", "https://www.chollometro.com/rss/populares")
 NS = {"pepper": "http://www.pepper.com/rss", "media": "http://search.yahoo.com/mrss/"}
 
 # Días de devolución. Por defecto, el mínimo legal (14) para compras online a empresas.
@@ -42,8 +43,8 @@ def dias_devolucion(tienda: str) -> int:
     return next((d for k, d in DEVOLUCION.items() if k in t), 14)
 
 
-def descargar(timeout: float = 20) -> bytes:
-    req = urllib.request.Request(RSS, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Chrome/131",
+def descargar(url: str = LISTADOS[0], timeout: float = 20) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh) Chrome/131",
                                                "Accept": "application/rss+xml, text/xml"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
