@@ -1,7 +1,7 @@
 """Una pasada del radar: busca, filtra, valora y avisa por Telegram.
 
 Uso:
-  python -m radar.main              # pasada normal (lo que ejecuta GitHub Actions)
+  python -m radar.main              # pasada normal (lo que lanza el Mac cada 15 min)
   python -m radar.main --arranque   # solo aprende precios de mercado, sin alertas
   python -m radar.main --simular    # imprime las alertas en vez de mandarlas
 """
@@ -116,7 +116,7 @@ def ejecutar(cfg: dict, estado: dict, cliente, avisador: Avisador, *, ahora: flo
     bloqueo = estado.get("bloqueo")
     if bloqueo and bloqueo["seguidos"] >= BLOQUEOS_PARA_AVISAR and not bloqueo["avisado"]:
         avisador.mensaje(
-            "⚠️ Wallapop no deja entrar al radar desde los servidores de GitHub. Lo intento solo dos veces al día y no te "
+            "⚠️ Wallapop no deja entrar al radar. Lo intento solo dos veces al día y no te "
             "vuelvo a avisar por esto. Las ofertas de tiendas siguen funcionando.")
         bloqueo["avisado"] = True
 

@@ -1,7 +1,7 @@
-name: Radar Wallapop (cada 15 min)
+name: Radar Wallapop (solo a mano)
+# Desde el 18-dic-2026 las pasadas programadas van en el Mac del usuario (scripts/mac/):
+# Wallapop rechaza a los servidores de GitHub. Aquí queda para lanzarlo a mano.
 on:
-  schedule:
-    - cron: "7,22,37,52 * * * *"   # minutos "raros" para no caer en la hora punta de GitHub
   workflow_dispatch:
     inputs:
       arranque:

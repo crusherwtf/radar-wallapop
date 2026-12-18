@@ -1,22 +1,86 @@
 {
   "proyecto": "radar-wallapop",
   "que_es": "Bot que revisa Wallapop España cada 15 min y avisa por Telegram (@RadarChollosReventa_bot) de anuncios nuevos de particulares por debajo del precio de mercado, para comprar y revender con >=150 € de margen.",
-  "ejecucion": "GitHub Actions (.github/workflows/radar.yml), repo público para que los minutos sean gratis. Estado en la caché de Actions (no en el repo).",
+  "ejecucion": "Mac del usuario: launchd lanza scripts/mac/pasada.sh cada 15 min (instalar con scripts/mac/instalar.sh; clave y chat en el llavero con scripts/mac/guardar-clave.sh; registro en ~/Library/Logs/radar-wallapop.log; estado en estado/ del repo). Wallapop rechaza a los servidores de GitHub (403); el workflow de Actions queda solo para lanzarlo a mano.",
   "funciones": [
-    {"nombre": "Búsqueda en Wallapop", "donde": "radar/wallapop.py", "que_debe_pasar": "Pocas peticiones con pausa de 2,5 s; ante 401/403/429 o formato raro lanza Bloqueado y la pasada se detiene sin insistir."},
-    {"nombre": "Reconocer modelo", "donde": "radar/modelos.py::identificar", "que_debe_pasar": "Clave de modelo (iphone-15-pro|256, dji-mini-4-pro-combo, ipad-pro-m4-11|256, mac-mini-m4|ram16|256). Si no se identifica con seguridad devuelve None y no hay alerta.", "pruebas": "tests/test_radar.py::TestModelos"},
-    {"nombre": "Salud de batería", "donde": "radar/modelos.py::bateria", "que_debe_pasar": "Extrae el % si el anuncio lo dice; resta valor si <85 % (main.ajuste_bateria)."},
-    {"nombre": "Filtros de descarte", "donde": "radar/filtros.py", "que_debe_pasar": "Fuera profesionales, reservados, iCloud/bloqueados, rotos, piezas, réplicas, 'compro/busco', MDM.", "pruebas": "tests/test_radar.py::TestFiltros"},
-    {"nombre": "Entrega (usuario en Mallorca)", "donde": "radar/filtros.py::motivo_entrega / en_mallorca", "que_debe_pasar": "Vale cualquier anuncio con envío; los de solo en mano solo si el CP es de Mallorca (07000–07699; Menorca, Ibiza y Formentera NO). La alerta marca 🏝️ los de Mallorca. coste_fijo 10 € por el envío a Baleares.", "pruebas": "test_entrega_mallorca"},
-    {"nombre": "Precio de mercado", "donde": "radar/mercado.py::Mercado", "que_debe_pasar": "Mediana recortada (15 % por cada lado) de precios de particulares del mismo modelo, últimos 45 días; mínimo 8 muestras o no hay alerta. Respaldo a clave sin capacidad/RAM con aviso en la alerta."},
-    {"nombre": "Valoración y oferta", "donde": "radar/mercado.py::valorar", "que_debe_pasar": "Reventa = mediana x 0,92. Costes = 8 € + 5 %. Chollo si el precio ya deja el margen mínimo; 'negociar' si está hasta un 15 % por encima del precio objetivo. Pagar la oferta máxima SIEMPRE deja >= margen mínimo.", "pruebas": "test_valoracion_garantiza_margen_minimo"},
-    {"nombre": "Alerta de Telegram", "donde": "radar/alertas.py + radar/telegram.py", "que_debe_pasar": "Foto + texto <=1024 caracteres con precio, mercado, margen, oferta inicial y máxima, batería, ciudad, envío, mensaje para el vendedor y qué comprobar. Botón 'Abrir en Wallapop'."},
-    {"nombre": "Comprobación justo antes de avisar", "donde": "radar/wallapop.py::detalle + main._evaluar", "que_debe_pasar": "Consulta la ficha del anuncio; si da 404 (vendido/borrado) no se avisa (descarte 'ya_no_existe'). Si existe, la alerta añade estado, visitas y cuántos ya le han escrito. Precio < 65 % del mercado → aviso de posible estafa.", "pruebas": "test_anuncio_borrado_no_se_avisa, test_ficha_anade_interesados_y_aviso_estafa"},
-    {"nombre": "Velocidad de venta", "donde": "radar/liquidez.py + main.ejecutar/_evaluar", "que_debe_pasar": "Sigue hasta 30 anuncios por modelo (clave base sin capacidad), también antiguos. Cada pasada revisa 8 fichas: 404 = desaparecido (casi siempre vendido). Calcula % que desaparece en <=14 días y mediana de días. Con >=8 muestras: si <50 % se va en 14 días, NO hay alerta (descarte 'se_vende_lento'); si no, la alerta muestra la velocidad. Sin datos: la alerta lo dice.", "pruebas": "TestLiquidez, test_modelo_que_se_vende_lento_no_alerta, test_modelo_rapido_muestra_velocidad"},
-    {"nombre": "Ofertas de tiendas (Chollómetro)", "donde": "radar/tiendas.py + main._revisar_tiendas", "que_debe_pasar": "Lee los RSS de nuevos (~30 min) y populares (~2 h) de Chollómetro, también cuando Wallapop rechaza la pasada. Solo iPhone/dron DJI/iPad/Mac NUEVOS de tiendas con devolución (fuera AliExpress, Temu, eBay, reacondicionados y accesorios). Reventa = mediana Wallapop de usados x 0,92 (conservador). Avisa si margen >= tiendas.margen_minimo (100 €, decisión del usuario 9-dic-2026) y el modelo no se vende lento. Muestra días de devolución (Amazon y Back Market 30; resto 14 legal). Si Chollómetro falla, el radar de Wallapop sigue.", "pruebas": "test_ofertas_de_tienda, test_fallo_de_chollometro_no_tumba_el_radar, test_precio_euros"},
-    {"nombre": "Resumen diario", "donde": "radar/main.py::ejecutar", "que_debe_pasar": "A partir de las 21:00 (Madrid), un mensaje con revisados, alertas, descartes y los 3 que más se acercaron."},
-    {"nombre": "Aviso de bloqueo", "donde": "radar/main.py::ejecutar / toca_wallapop", "que_debe_pasar": "Si Wallapop rechaza (403), las tiendas se revisan igual. Al tercer rechazo seguido, UN aviso por Telegram y solo un intento cada 12 h, hasta que vuelva a dejar entrar. Nada de esquivar el bloqueo.", "pruebas": "test_wallapop_bloqueado_no_apaga_las_tiendas"},
-    {"nombre": "Aprender precios (arranque)", "donde": "python -m radar.main --arranque", "que_debe_pasar": "Recorre búsquedas por modelo (config.json → arranque) sin mandar alertas. semilla/precios.json es el resultado local inicial."}
+    {
+      "nombre": "Búsqueda en Wallapop",
+      "donde": "radar/wallapop.py",
+      "que_debe_pasar": "Pocas peticiones con pausa de 2,5 s; ante 401/403/429 o formato raro lanza Bloqueado y la pasada se detiene sin insistir."
+    },
+    {
+      "nombre": "Reconocer modelo",
+      "donde": "radar/modelos.py::identificar",
+      "que_debe_pasar": "Clave de modelo (iphone-15-pro|256, dji-mini-4-pro-combo, ipad-pro-m4-11|256, mac-mini-m4|ram16|256). Si no se identifica con seguridad devuelve None y no hay alerta.",
+      "pruebas": "tests/test_radar.py::TestModelos"
+    },
+    {
+      "nombre": "Salud de batería",
+      "donde": "radar/modelos.py::bateria",
+      "que_debe_pasar": "Extrae el % si el anuncio lo dice; resta valor si <85 % (main.ajuste_bateria)."
+    },
+    {
+      "nombre": "Filtros de descarte",
+      "donde": "radar/filtros.py",
+      "que_debe_pasar": "Fuera profesionales, reservados, iCloud/bloqueados, rotos, piezas, réplicas, 'compro/busco', MDM.",
+      "pruebas": "tests/test_radar.py::TestFiltros"
+    },
+    {
+      "nombre": "Entrega (usuario en Mallorca)",
+      "donde": "radar/filtros.py::motivo_entrega / en_mallorca",
+      "que_debe_pasar": "Vale cualquier anuncio con envío; los de solo en mano solo si el CP es de Mallorca (07000–07699; Menorca, Ibiza y Formentera NO). La alerta marca 🏝️ los de Mallorca. coste_fijo 10 € por el envío a Baleares.",
+      "pruebas": "test_entrega_mallorca"
+    },
+    {
+      "nombre": "Precio de mercado",
+      "donde": "radar/mercado.py::Mercado",
+      "que_debe_pasar": "Mediana recortada (15 % por cada lado) de precios de particulares del mismo modelo, últimos 45 días; mínimo 8 muestras o no hay alerta. Respaldo a clave sin capacidad/RAM con aviso en la alerta."
+    },
+    {
+      "nombre": "Valoración y oferta",
+      "donde": "radar/mercado.py::valorar",
+      "que_debe_pasar": "Reventa = mediana x 0,92. Costes = 8 € + 5 %. Chollo si el precio ya deja el margen mínimo; 'negociar' si está hasta un 15 % por encima del precio objetivo. Pagar la oferta máxima SIEMPRE deja >= margen mínimo.",
+      "pruebas": "test_valoracion_garantiza_margen_minimo"
+    },
+    {
+      "nombre": "Alerta de Telegram",
+      "donde": "radar/alertas.py + radar/telegram.py",
+      "que_debe_pasar": "Foto + texto <=1024 caracteres con precio, mercado, margen, oferta inicial y máxima, batería, ciudad, envío, mensaje para el vendedor y qué comprobar. Botón 'Abrir en Wallapop'."
+    },
+    {
+      "nombre": "Comprobación justo antes de avisar",
+      "donde": "radar/wallapop.py::detalle + main._evaluar",
+      "que_debe_pasar": "Consulta la ficha del anuncio; si da 404 (vendido/borrado) no se avisa (descarte 'ya_no_existe'). Si existe, la alerta añade estado, visitas y cuántos ya le han escrito. Precio < 65 % del mercado → aviso de posible estafa.",
+      "pruebas": "test_anuncio_borrado_no_se_avisa, test_ficha_anade_interesados_y_aviso_estafa"
+    },
+    {
+      "nombre": "Velocidad de venta",
+      "donde": "radar/liquidez.py + main.ejecutar/_evaluar",
+      "que_debe_pasar": "Sigue hasta 30 anuncios por modelo (clave base sin capacidad), también antiguos. Cada pasada revisa 8 fichas: 404 = desaparecido (casi siempre vendido). Calcula % que desaparece en <=14 días y mediana de días. Con >=8 muestras: si <50 % se va en 14 días, NO hay alerta (descarte 'se_vende_lento'); si no, la alerta muestra la velocidad. Sin datos: la alerta lo dice.",
+      "pruebas": "TestLiquidez, test_modelo_que_se_vende_lento_no_alerta, test_modelo_rapido_muestra_velocidad"
+    },
+    {
+      "nombre": "Ofertas de tiendas (Chollómetro)",
+      "donde": "radar/tiendas.py + main._revisar_tiendas",
+      "que_debe_pasar": "Lee los RSS de nuevos (~30 min) y populares (~2 h) de Chollómetro, también cuando Wallapop rechaza la pasada. Solo iPhone/dron DJI/iPad/Mac NUEVOS de tiendas con devolución (fuera AliExpress, Temu, eBay, reacondicionados y accesorios). Reventa = mediana Wallapop de usados x 0,92 (conservador). Avisa si margen >= tiendas.margen_minimo (100 €, decisión del usuario 9-dic-2026) y el modelo no se vende lento. Muestra días de devolución (Amazon y Back Market 30; resto 14 legal). Si Chollómetro falla, el radar de Wallapop sigue.",
+      "pruebas": "test_ofertas_de_tienda, test_fallo_de_chollometro_no_tumba_el_radar, test_precio_euros"
+    },
+    {
+      "nombre": "Resumen diario",
+      "donde": "radar/main.py::ejecutar",
+      "que_debe_pasar": "A partir de las 21:00 (Madrid), un mensaje con revisados, alertas, descartes y los 3 que más se acercaron."
+    },
+    {
+      "nombre": "Aviso de bloqueo",
+      "donde": "radar/main.py::ejecutar / toca_wallapop",
+      "que_debe_pasar": "Si Wallapop rechaza (403), las tiendas se revisan igual. Al tercer rechazo seguido, UN aviso por Telegram y solo un intento cada 12 h, hasta que vuelva a dejar entrar. Nada de esquivar el bloqueo.",
+      "pruebas": "test_wallapop_bloqueado_no_apaga_las_tiendas"
+    },
+    {
+      "nombre": "Aprender precios (arranque)",
+      "donde": "python -m radar.main --arranque",
+      "que_debe_pasar": "Recorre búsquedas por modelo (config.json → arranque) sin mandar alertas. semilla/precios.json es el resultado local inicial."
+    }
   ],
   "configuracion": {
     "config.json": "Márgenes mínimos por categoría, precio máximo de compra (1000 €), antigüedad máxima del anuncio (3 h), costes, búsquedas y subcategorías de Wallapop (9447 smartphones, 10201 drones, 9374 tablets, 10310 portátiles, 10309 sobremesa).",
